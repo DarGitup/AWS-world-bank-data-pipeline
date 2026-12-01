@@ -1,454 +1,263 @@
-# World Bank Population Data Engineering Pipeline
-
-An end-to-end AWS data engineering project that extracts historical population data from the World Bank API, processes it through a Bronze–Silver–Gold architecture, and produces analytics-ready datasets using AWS services.
+# World Bank Population Data Pipeline | AWS + PySpark + Apache Airflow
 
 ## Project Overview
 
-This project demonstrates an AWS-based batch data pipeline that ingests population data from the World Bank API, stores raw records in Amazon S3, transforms and validates the data using AWS Glue and PySpark, and creates business-ready datasets for analytical querying through Amazon Athena.
+An end-to-end data engineering project that extracts population data from the World Bank API, processes it using AWS services and PySpark, and organizes it into analytical datasets using the Medallion Architecture.
 
-The pipeline follows the **Medallion Architecture**:
-
-- **Bronze:** Raw source data.
-- **Silver:** Cleaned, validated and structured data.
-- **Gold:** Business-ready analytical datasets.
+The pipeline uses **Apache Airflow** for orchestration, coordinating AWS Lambda, Amazon S3, AWS Glue and AWS Glue Crawlers.
 
 ## Architecture
 
 ```text
-                World Bank API
-                       |
-                       v
-                 AWS Lambda
-              (Python 3.12)
-                       |
-                       v
-                  Amazon S3
-                 BRONZE LAYER
-                  Raw JSON
-                       |
-                       v
-                   AWS Glue
-                  PySpark ETL
-                       |
-             Data Cleaning & Validation
-             Flattening & Deduplication
-                       |
-                       v
-                  Amazon S3
-                 SILVER LAYER
-                Curated Parquet
-                       |
-                       v
-                   AWS Glue
-                Gold Transformation
-                       |
-          +------------+-------------+
-          |            |              |
-          v            v              v
-      Country       Country         Latest
-     Population     Growth         Population
-          |            |              |
-          +------------+-------------+
-                       |
-                       v
-                  Amazon S3
-                  GOLD LAYER
-                Business Parquet
-                       |
-                       v
-                 AWS Glue Crawler
-                       |
-                       v
+              World Bank API
+                    |
+                    v
+             Apache Airflow
+             (Local Execution)
+                    |
+                    v
+              AWS Lambda
+             Data Extraction
+                    |
+                    v
+             Amazon S3 - Bronze
+               Raw JSON Data
+                    |
+                    v
+              AWS Glue + PySpark
+              Silver Transformation
+                    |
+                    v
+             Amazon S3 - Silver
+                Parquet Data
+                    |
+                    v
+              AWS Glue Crawler
+                    |
+                    v
+              AWS Glue + PySpark
+               Gold Transformation
+                    |
+                    v
+              Amazon S3 - Gold
+          Analytical Parquet Datasets
+                    |
+                    v
+              AWS Glue Crawler
+                    |
+                    v
               AWS Glue Data Catalog
-                       |
-                       v
-                 Amazon Athena
-              Analytical SQL Queries
+                    |
+                    v
+                  Athena
 ```
 
-## Technology Stack
+## Technologies Used
 
-| Technology | Purpose |
-|---|---|
-| Python 3.12 | API ingestion and application logic |
-| World Bank API | Population data source |
-| AWS Lambda | Serverless data ingestion |
-| Amazon S3 | Data lake storage |
-| AWS Glue | ETL processing and orchestration of transformations |
-| PySpark | Data transformation and analytical calculations |
-| AWS Glue Data Catalog | Dataset metadata management |
-| AWS Glue Crawler | Schema discovery and table registration |
-| Amazon Athena | SQL-based data validation and analytics |
-| AWS SAM | Lambda infrastructure deployment |
-| Git & GitHub | Version control and source code management |
+- **Python** – Application and ingestion logic
+- **Apache Airflow** – Workflow orchestration
+- **AWS Lambda** – API data ingestion
+- **Amazon S3** – Data lake storage
+- **AWS Glue** – Serverless ETL processing
+- **PySpark** – Data transformation
+- **AWS Glue Data Catalog** – Metadata management
+- **Amazon Athena** – SQL querying and validation
+- **AWS SAM** – Lambda deployment and infrastructure
+- **Git & GitHub** – Version control
 
 ## Data Source
 
-**World Bank Population Indicator**
+World Bank Open Data API:
 
-- Indicator: `SP.POP.TOTL`
-- Description: Population, total
-- API endpoint:
+`https://api.worldbank.org/v2/country/all/indicator/SP.POP.TOTL`
 
-```text
-https://api.worldbank.org/v2/country/all/indicator/SP.POP.TOTL
-```
-
-The ingestion process retrieves paginated API responses and stores the raw data in Amazon S3.
+- Indicator: Total Population
+- Indicator Code: `SP.POP.TOTL`
+- Historical coverage: 1960–2025
 
 ## Medallion Architecture
 
 ### 1. Bronze Layer – Raw Data
 
-**Storage:** Amazon S3
-
-**Format:** JSON
-
-The Bronze layer stores the original World Bank API response without applying business transformations.
-
-Responsibilities:
-
-- Retrieve paginated API responses.
-- Handle API request timeouts.
-- Extract population records.
-- Preserve source data in its raw form.
-- Organize objects using date-based S3 prefixes.
+- Extracts population data from the World Bank API.
+- Uses AWS Lambda to retrieve paginated API responses.
+- Stores raw JSON responses in Amazon S3.
+- Organizes data using date-based folder partitioning.
 
 S3 location:
 
-```text
-s3://my-world-bank-data/raw/world_bank/population/
-```
+`s3://my-world-bank-data/raw/world_bank/population/`
 
-Example structure:
+### 2. Silver Layer – Cleaned Data
 
-```text
-raw/
-└── world_bank/
-    └── population/
-        └── YYYY/
-            └── MM/
-                └── DD/
-                    └── population_*.json
-```
+Uses AWS Glue and PySpark to:
 
-**Ingestion results:**
+- Flatten nested API responses.
+- Standardize column names and data types.
+- Handle missing and invalid records.
+- Remove duplicate records.
+- Validate data quality.
+- Separate rejected records for further inspection.
+- Convert the processed data into Parquet format.
+- Partition output by year.
 
-- 18 API pages retrieved.
-- 17,556 raw records ingested.
+S3 location:
 
-### 2. Silver Layer – Curated Data
+`s3://my-world-bank-data/curated/world_bank/population/`
 
-**Processing:** AWS Glue with PySpark
+Glue job: `world_bank_job`
 
-**Storage:** Amazon S3
+### 3. Gold Layer – Analytical Data
 
-**Format:** Parquet
+Creates three analytical datasets:
 
-The Silver layer transforms raw JSON records into structured, validated datasets.
-
-Transformations include:
-
-- Flattening nested API response structures.
-- Selecting relevant population attributes.
-- Standardizing data types.
-- Trimming and cleaning values.
-- Validating required fields.
-- Removing duplicate records.
-- Separating rejected records into quarantine storage.
-- Partitioning curated data by year.
-
-The transformation preserves legitimate missing population values rather than replacing them with zero.
-
-**Curated dataset columns:**
-
-| Column | Description |
+| Dataset | Description |
 |---|---|
-| indicator_id | World Bank indicator identifier |
-| indicator_name | Indicator description |
-| country_id | Country or entity identifier |
-| country_name | Country or entity name |
-| country_iso3 | ISO3 country code |
-| unit | Measurement unit |
-| observation_status | Source observation status |
-| population | Population value |
-| year | Observation year |
+| `gold_country_population` | Country-wise historical population |
+| `gold_country_growth` | Population changes and growth percentages |
+| `gold_latest_population` | Latest available population for each country |
 
-S3 location:
+S3 locations:
 
-```text
-s3://my-world-bank-data/curated/world_bank/population/
-```
+- `s3://my-world-bank-data/gold/world_bank/country_population/`
+- `s3://my-world-bank-data/gold/world_bank/country_growth/`
+- `s3://my-world-bank-data/gold/world_bank/latest_population/`
 
-**Silver processing results:**
+Glue job: `world_bank_gold_job`
 
-| Metric | Result |
-|---|---:|
-| Flattened records | 17,556 |
-| Valid records | 17,490 |
-| Rejected records | 66 |
-| Distinct entities | 265 |
-| Distinct years | 66 |
-| Historical range | 1960–2025 |
+## Apache Airflow Orchestration
 
-Rejected records are stored separately for inspection.
+Apache Airflow is used locally to coordinate the complete pipeline.
 
-### 3. Gold Layer – Business-Ready Data
+The DAG is located at:
 
-**Processing:** AWS Glue with PySpark
+`dags/world_bank_population_pipeline.py`
 
-**Storage:** Amazon S3
+### Workflow Tasks
 
-**Format:** Parquet
+1. Invoke AWS Lambda to ingest World Bank API data.
+2. Execute the Silver AWS Glue job.
+3. Run the Silver Glue Crawler.
+4. Execute the Gold AWS Glue job.
+5. Run the Gold Glue Crawler.
 
-The Gold layer transforms curated Silver data into analytical datasets designed for business reporting and consumption.
+The DAG defines task dependencies so each stage runs after its preceding stage completes.
 
-Three datasets are generated.
+Additional orchestration capabilities include:
 
-#### A. Country Population
+- Configurable AWS connection.
+- Task retries and retry delays.
+- Synchronous Lambda invocation.
+- Waiting for Glue jobs and crawlers to complete.
+- Pipeline failure handling through Airflow task states.
 
-**Dataset:** `gold_country_population`
+The DAG is initially configured for manual execution.
 
-Contains country-wise population observations across historical years.
-
-Includes:
-
-- Country information.
-- Population values.
-- World Bank indicator information.
-- Observation year.
-
-S3 location:
-
-```text
-s3://my-world-bank-data/gold/world_bank/country_population/
-```
-
-Record count: **17,490**
-
-#### B. Country Population Growth
-
-**Dataset:** `gold_country_growth`
-
-Calculates population changes using the previous available observation for each country and indicator.
-
-Business metrics:
-
-- Previous year.
-- Previous population.
-- Current population.
-- Absolute population change.
-- Population growth percentage.
-
-Formula:
-
-```text
-Population Change =
-Current Population - Previous Population
-```
-
-```text
-Growth Percentage =
-((Current Population - Previous Population)
- / Previous Population) * 100
-```
-
-Growth is left null when the current or previous population is missing, or when the previous population is zero.
-
-S3 location:
-
-```text
-s3://my-world-bank-data/gold/world_bank/country_growth/
-```
-
-Record count: **17,490**
-
-#### C. Latest Country Population
-
-**Dataset:** `gold_latest_population`
-
-Identifies the latest available non-null population observation for each country and indicator.
-
-Includes:
-
-- Country information.
-- Latest population value.
-- Latest available observation year.
-
-S3 location:
-
-```text
-s3://my-world-bank-data/gold/world_bank/latest_population/
-```
-
-Record count: **265**
-
-## Amazon Athena Validation
-
-Amazon Athena is used to validate the Silver and Gold datasets through SQL queries.
-
-The Glue Data Catalog contains the following tables:
-
-| Table | Layer |
-|---|---|
-| `curatedpopulation` | Silver |
-| `gold_country_population` | Gold |
-| `gold_country_growth` | Gold |
-| `gold_latest_population` | Gold |
-
-### Gold Record Count Validation
-
-```sql
-SELECT
-    'gold_country_population' AS dataset,
-    COUNT(*) AS total_records
-FROM world_bank_db.gold_country_population
-
-UNION ALL
-
-SELECT
-    'gold_country_growth',
-    COUNT(*)
-FROM world_bank_db.gold_country_growth
-
-UNION ALL
-
-SELECT
-    'gold_latest_population',
-    COUNT(*)
-FROM world_bank_db.gold_latest_population;
-```
-
-**Validated results:**
-
-| Dataset | Records |
-|---|---:|
-| gold_country_population | 17,490 |
-| gold_country_growth | 17,490 |
-| gold_latest_population | 265 |
-
-### Additional Data Quality Checks
-
-The Silver dataset was also validated for:
-
-- Duplicate country-indicator-year combinations.
-- Null country identifiers.
-- Null observation years.
-- Legitimate missing population observations.
-- Historical year coverage.
-- Country-level population values.
-
-Example validation:
-
-```sql
-SELECT
-    country_name,
-    year,
-    population
-FROM world_bank_db.gold_country_population
-WHERE country_name = 'India'
-ORDER BY year DESC;
-```
-
-## S3 Data Lake Structure
-
-```text
-my-world-bank-data/
-│
-├── raw/
-│   └── world_bank/
-│       └── population/
-│
-├── curated/
-│   └── world_bank/
-│       └── population/
-│
-├── gold/
-│   └── world_bank/
-│       ├── country_population/
-│       ├── country_growth/
-│       └── latest_population/
-│
-├── quarantine/
-│
-└── scripts/
-    ├── population_etl.py
-    └── population_gold_etl.py
-```
-
-## Glue Jobs
-
-Two independent AWS Glue jobs are used for data transformation.
-
-| Glue Job | Responsibility |
-|---|---|
-| `world_bank_job` | Bronze-to-Silver transformation |
-| `world_bank_gold_job` | Silver-to-Gold transformation |
-
-The Gold job reads the curated Parquet data from S3 and writes three business datasets to the Gold S3 prefix.
-
-An AWS Glue Crawler discovers the Gold dataset schemas and registers the tables in the Glue Data Catalog.
-
-## Repository Structure
+## Project Structure
 
 ```text
 AWS-world-bank-data-pipeline/
 │
+├── dags/
+│   └── world_bank_population_pipeline.py
+│
 ├── src/
-│   └── handler.py
+│   ├── handler.py
+│   ├── ingestion/
+│   └── common/
 │
 ├── glue/
 │   ├── population_etl.py
 │   └── population_gold_etl.py
 │
-├── tests/
+├── iam/
+│   └── airflow_orchestration_policy.json
 │
+├── requirements.txt
 ├── template.yaml
-├── README.md
-└── .gitignore
+├── .env.example
+├── .gitignore
+└── README.md
 ```
 
-The local raw API response and generated Python cache files are excluded from version control.
+## Configuration and Execution
 
-## Execution Workflow
+### Prerequisites
 
-1. Deploy the ingestion Lambda using AWS SAM.
-2. Invoke the Lambda to retrieve World Bank population records.
-3. Store the raw JSON response in the Bronze S3 prefix.
-4. Run `world_bank_job` to transform and validate the raw records.
-5. Store the curated Parquet data in the Silver S3 prefix.
-6. Run `world_bank_gold_job` to generate the three Gold datasets.
-7. Run the Gold Glue Crawler to register the datasets.
-8. Query and validate the tables using Amazon Athena.
+- Python
+- Apache Airflow
+- AWS CLI
+- AWS account with appropriate IAM permissions
+- Access to the existing Lambda function, Glue jobs and crawlers
 
-## Project Outcomes
+### AWS Configuration
 
-This project demonstrates practical implementation of:
+Configure AWS credentials locally using the AWS CLI.
 
-- Serverless API ingestion using AWS Lambda.
-- AWS S3-based data lake architecture.
-- Bronze, Silver and Gold data organization.
-- ETL development using Python and PySpark.
-- Data validation and deduplication.
-- Handling rejected and missing data.
-- Parquet storage and year-based partitioning.
-- Business-level analytical transformations.
-- AWS Glue Data Catalog and Crawlers.
-- SQL-based data validation using Amazon Athena.
-- Infrastructure deployment using AWS SAM.
+Create an Airflow connection named `aws_default` with the AWS region:
+
+`ap-southeast-2`
+
+Configure the following environment variables for the DAG:
+
+```text
+AWS_REGION=ap-southeast-2
+WORLD_BANK_LAMBDA_FUNCTION_NAME=<lambda-function-name>
+WORLD_BANK_SILVER_GLUE_JOB=world_bank_job
+WORLD_BANK_GOLD_GLUE_JOB=world_bank_gold_job
+WORLD_BANK_SILVER_CRAWLER=<silver-crawler-name>
+WORLD_BANK_GOLD_CRAWLER=world_bank_gold_crawler
+```
+
+Do not commit AWS credentials or `.env` files to GitHub.
+
+### Airflow Dependencies
+
+Install the Amazon provider in the Airflow environment using a version compatible with the installed Airflow release.
+
+The project dependencies are listed in `requirements.txt`.
+
+### Running the Pipeline
+
+1. Start your local Airflow environment.
+2. Place the DAG in the Airflow DAGs directory.
+3. Configure the AWS connection and required environment variables.
+4. Open the Airflow web interface.
+5. Enable `world_bank_population_pipeline`.
+6. Trigger the DAG manually.
+7. Monitor task execution and logs.
+
+## Data Quality and Validation
+
+The pipeline was validated using AWS Glue and Amazon Athena.
+
+| Metric | Result |
+|---|---:|
+| Raw records ingested | 17,556 |
+| Valid Silver records | 17,490 |
+| Rejected records | 66 |
+| Entities | 265 |
+| Historical years | 66 |
+| Year coverage | 1960–2025 |
+| Gold population records | 17,490 |
+| Gold growth records | 17,490 |
+| Latest population records | 265 |
+
+Additional validation included duplicate checks, null-value analysis and population data verification.
 
 ## Future Enhancements
 
-Potential future improvements include:
+- Add automated scheduling and monitoring through Airflow.
+- Implement incremental data processing.
+- Introduce additional data quality checks.
+- Improve pipeline alerting and failure notifications.
+- Integrate Snowflake for downstream analytics.
+- Add automated testing and CI/CD.
 
-- Incremental ingestion and processing.
-- Historical data change detection.
-- Optimized partitioning and file sizes.
-- Automated ETL orchestration and scheduling.
-- Expanded analytical datasets.
-- BI dashboard integration.
-- Snowflake integration for downstream analytics.
+## Author
 
----
+**Ayush Meena**
 
-**Project Status:** Bronze, Silver and Gold layers implemented and validated on AWS using Amazon S3, AWS Glue and Amazon Athena.
+Data Engineering | AWS | Python | SQL | PySpark | Apache Airflow
+
+GitHub: https://github.com/DarGitup/AWS-world-bank-data-pipeline
